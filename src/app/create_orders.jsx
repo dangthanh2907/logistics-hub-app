@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AddressPicker from '../components/address/AddressPicker';
 import * as ImagePicker from 'expo-image-picker';
-import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import axios from 'axios';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import axiosClient from '../api/axiosClient';
 import { useRouter } from 'expo-router';
+import { goBackSafe } from '../utils/navigation';
+import { toLocalDateTimeString } from '../utils/order';
+import { EMPTY_ADDRESS, formatAddress, isAddressComplete, parseAddress } from '../utils/address';
 const COLORS = {
   primary: '#00193C',
   secondary: '#006591',
@@ -80,37 +82,24 @@ function Field({ label, value, placeholder, multiline = false, suffix, onChangeT
   );
 }
 
-function StaticChip({ children, selected = false }) {
-  return (
-    <View style={[styles.chip, selected && styles.selectedChip]}>
-      <Text
-        style={[
-          styles.chipText,
-          selected && styles.selectedChipText,
-        ]}
-      >
-        {children}
-      </Text>
-    </View>
-  );
-}
-
-
-export default function create_orders() {
+// ✏️ SỬA: tên component viết hoa (create_orders -> CreateOrders), nếu không React/ESLint không coi là component nên các hook báo lỗi rules-of-hooks
+export default function CreateOrders() {
+  const router = useRouter(); // ✏️ SỬA: đưa lên đầu, trước đây khai báo sau useEffect
   const [selectedImage, setSelectedImage] = useState(null); // ảnh minh hoạ
   const [showContainerTypes, setShowContainerTypes] = useState(false); // quy cách
-  const [initialSenderAddress, setInitialSenderAddress] = useState(null); // địa chỉ của người toạ để gửi cho con 
+  const [submitting, setSubmitting] = useState(false); // chặn bấm "Tạo vận đơn" nhiều lần => tạo trùng đơn
+  const [showIosPicker, setShowIosPicker] = useState(false); // iOS không có DateTimePickerAndroid
   const [order, setOrder] = useState({
     senderName: '',
     senderPhone: '',
-    senderAddress: { province: '', ward: '', addressDetail: '' },
+    senderAddress: EMPTY_ADDRESS,
     recipientName: '',
     recipientPhone: '',
-    recipientAddress: { province: '', ward: '', addressDetail: '' },
+    recipientAddress: EMPTY_ADDRESS,
     itemDescription: '',
     weight: '',
-    selectedValue: '',
-    sealnumber: '',
+    containerTypes: '',
+    sealNumber: '',
     payment: '',
     pickupDeadline: new Date(),
     note: ''
@@ -120,7 +109,7 @@ export default function create_orders() {
   const handlepickImage = async () => {
     const permissionResult = await ImagePicker.requestCameraPermissionsAsync(); // xin quyền truy cập camera
     if (!permissionResult.granted) { //grated là thuộc tích của expo xem người dùng đã cấp quyền hay chưua
-      alert("Bạn cần cấp quyền truy cập camera để chụp ảnh!");
+      Alert.alert('Thông báo', 'Bạn cần cấp quyền truy cập camera để chụp ảnh!');
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
@@ -138,7 +127,7 @@ export default function create_orders() {
   const handlepickGallery = async () => {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissionResult.granted) { //grated là thuộc tích của expo xem người dùng đã cấp quyền hay chưua
-      alert("Bạn cần cấp quyền truy cập thư viện để chọn ảnh!");
+      Alert.alert('Thông báo', 'Bạn cần cấp quyền truy cập thư viện để chọn ảnh!');
       return;
     }
 
@@ -152,58 +141,51 @@ export default function create_orders() {
     }
   }
 
-  // hàm lấy địa chỉ ở hàm con sender
-  const getsenderaddRess = ({ province, ward, addressDetail }) => {
-    setOrder(prev => ({
-      ...prev,
-      senderAddress: { province, ward, addressDetail },
-    }))
-  }
-  // hàm lấy địa chỉ ở hàm con rêcviser
-  const recipientAddress = ({ province, ward, addressDetail }) => {
-    setOrder(prev => ({
-      ...prev,
-      recipientAddress: { province, ward, addressDetail },
-    }))
-  }
-
-
-
+  // AddressPicker là component "controlled": đưa thẳng giá trị + hàm đổi vào, không cần 2 hàm get* riêng như trước
+  const setSenderAddress = (senderAddress) => setOrder(prev => ({ ...prev, senderAddress }));
+  const setRecipientAddress = (recipientAddress) => setOrder(prev => ({ ...prev, recipientAddress }));
 
   //hàm submit
   const submit = async () => {
+    if (submitting) return;
 
-    if (!order.senderName.trim() ||
+    // ✏️ SỬA: "Ghi chú" và "Ảnh" là tuỳ chọn (UI ghi vậy), không bắt buộc nữa; thêm kiểm tra số, SĐT
+    const phoneRegex = /^[0-9+\s]{9,15}$/;
+    if (
+      !order.senderName.trim() ||
       !order.senderPhone.trim() ||
-      !order.senderAddress.province ||
-      !order.senderAddress.ward ||
-      !order.senderAddress.addressDetail.trim() ||
+      !isAddressComplete(order.senderAddress) ||
       !order.recipientName.trim() ||
       !order.recipientPhone.trim() ||
-      !order.recipientAddress.province ||
-      !order.recipientAddress.ward ||
-      !order.recipientAddress.addressDetail.trim() ||
+      !isAddressComplete(order.recipientAddress) ||
+      !order.itemDescription.trim() ||
       !order.weight.trim() ||
-      !order.selectedValue) {
-      Alert.alert(
-        'Chưa thể tạo vận đơn',
-        'Vui lòng kiểm tra và điền đầy đủ các thông tin bắt buộc trước khi tiếp tục.',
-        [
-          {
-            text: 'Đã hiểu',
-            style: 'default',
-          },
-        ]
-      );
+      !order.containerTypes.trim() ||
+      !order.sealNumber.trim() ||
+      !String(order.payment).trim()
+    ) {
+      Alert.alert('Chưa thể tạo vận đơn', 'Vui lòng nhập đầy đủ tất cả thông tin bắt buộc.');
       return;
     }
-    console.log(order);
+    if (!phoneRegex.test(order.senderPhone.trim()) || !phoneRegex.test(order.recipientPhone.trim())) {
+      Alert.alert('Số điện thoại không hợp lệ', 'Vui lòng nhập số điện thoại gồm 9–15 chữ số.');
+      return;
+    }
+    if (isNaN(Number(order.weight.replace(',', '.'))) || Number(order.weight.replace(',', '.')) <= 0) {
+      Alert.alert('Tải trọng không hợp lệ', 'Tổng tải trọng phải là số lớn hơn 0.');
+      return;
+    }
+    if (order.pickupDeadline.getTime() < Date.now()) {
+      Alert.alert('Hạn lấy hàng không hợp lệ', 'Hạn chót lấy hàng phải ở tương lai.');
+      return;
+    }
+    setSubmitting(true);
     try {
       const formData = new FormData();
 
       // định dạng lại thành String để phù hợp với kiểu ở springboot
-      const formattedSenderAddress = `${order.senderAddress.addressDetail}, ${order.senderAddress.ward}, ${order.senderAddress.province}`;
-      const formattedRecipientAddress = `${order.recipientAddress.addressDetail}, ${order.recipientAddress.ward}, ${order.recipientAddress.province}`;
+      const formattedSenderAddress = formatAddress(order.senderAddress);
+      const formattedRecipientAddress = formatAddress(order.recipientAddress);
 
       const orderDataToSend = {
         ...order,
@@ -211,6 +193,8 @@ export default function create_orders() {
         // Ghi đè địa chỉ thành dạng chuỗi String
         senderAddress: formattedSenderAddress,
         recipientAddress: formattedRecipientAddress,
+        // ✏️ SỬA: trước đây JSON.stringify(Date) => toISOString() (UTC) nên hạn lấy hàng lệch 7 tiếng so với giờ người dùng chọn
+        pickupDeadline: toLocalDateTimeString(order.pickupDeadline),
       };
 
       formData.append('order', JSON.stringify(orderDataToSend));
@@ -229,13 +213,14 @@ export default function create_orders() {
         },
       });
 
-      console.log("Tạo đơn thành công:", response.data);
-      alert("Tạo đơn hàng thành công!");
+      // ✏️ SỬA: quay về tab Đơn hàng để thấy ngay đơn vừa tạo (trước đây về home và dùng alert() không hợp mobile)
+      router.replace('/(sender)/order');
+      Alert.alert('Thành công', `Đã tạo vận đơn ${response.data?.trackingNumber || ''}`.trim());
     } catch (error) {
-      console.error(
-        'Lỗi tạo đơn hàng:',
-        error.response?.data || error.message
-      );
+      console.log('Lỗi tạo đơn hàng:', error.response?.data || error.message);
+      Alert.alert('Tạo đơn thất bại', error.response?.data?.message || 'Vui lòng kiểm tra lại thông tin và kết nối!');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -243,9 +228,9 @@ export default function create_orders() {
     { id: '1', name: "Cont 20' DC (Khô chuẩn)" },
     { id: '2', name: "Cont 40' DC (Khô lớn)" },
     { id: '3', name: "Cont 40' HC (Cao - Phổ biến)" },
-    { id: '4', name: "Cont Lạnh " },
-    { id: '5', name: "Cont Mở mái " },
-    { id: '6', name: "Khác)" },
+    { id: '4', name: "Cont Lạnh" },
+    { id: '5', name: "Cont Mở mái" },
+    { id: '6', name: "Khác" },
   ];
 
   //hàm dịnh dạng lại ngày giờ
@@ -259,9 +244,19 @@ export default function create_orders() {
     return `${hours}:${minutes} • ${day}/${month}/${year}`;
   };
 
+  // iOS: dùng component DateTimePicker hiển thị inline; Android: dùng API dạng dialog
+  const onIosChange = (event, selected) => {
+    if (selected) setOrder(prev => ({ ...prev, pickupDeadline: selected }));
+  };
+
   //hàm lấy ngày tháng năm
   const openDatePicker = () => {
+    if (Platform.OS !== 'android') {
+      setShowIosPicker(prev => !prev);
+      return;
+    }
     DateTimePickerAndroid.open({
+      minimumDate: new Date(),
       value: order.pickupDeadline,
       mode: 'date',
       is24Hour: true,
@@ -284,6 +279,10 @@ export default function create_orders() {
   };
   // hàm lấy giừo phút
   const openTimePicker = () => {
+    if (Platform.OS !== 'android') {
+      setShowIosPicker(prev => !prev);
+      return;
+    }
     DateTimePickerAndroid.open({
       value: order.pickupDeadline,
       mode: 'time',
@@ -308,30 +307,23 @@ export default function create_orders() {
   // chạy mỗi khi compoment render để lấy thong tin user để vào form
   useEffect(() => {
     const getinforUser = async () => {
-      const respone = await axiosClient.get('/users/search');
-      const userData = respone.data;
-      console.log("nhận thông tin từ backend: ", userData);
+      try {
+        const respone = await axiosClient.get('/users/search_sender');
+        const userData = respone.data;
 
-      const parts = (userData.address || '').split(',').map(s => s.trim());
-      const address = {
-        addressDetail: parts[0] || '',
-        ward: parts[1] || '',
-        province: parts[2] || '',
-      };
-
-      setOrder(prev => ({
-        ...prev,
-        senderName: userData.fullName,
-        senderPhone: userData.phoneNumer,
-        senderAddress: address,
-      }))
-      setInitialSenderAddress(address)
-      //console.log(address);
-
+        // địa chỉ mặc định cập nhật ở màn Cá nhân > Chỉnh sửa thông tin
+        setOrder(prev => ({
+          ...prev,
+          senderName: userData.fullName || '',
+          senderPhone: userData.phoneNumber || '',
+          senderAddress: parseAddress(userData.address),
+        }));
+      } catch (error) {
+        Alert.alert('Lỗi tải dữ liệu', error.response?.data?.message || 'Không lấy được thông tin người gửi!');
+      }
     }
     getinforUser();
-  }, []) // chỉ render khi mới mửo component
-  const router = useRouter();
+  }, []) // chỉ chạy khi mở màn hình
   return (
 
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -344,7 +336,10 @@ export default function create_orders() {
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <Text style={styles.backIcon}>‹</Text>
+            <TouchableOpacity onPress={() => goBackSafe(router)}>
+              <Text style={styles.backIcon}>‹</Text>
+            </TouchableOpacity>
+
 
             <View style={styles.logo}>
               <Text style={styles.logoText}>LH</Text>
@@ -356,8 +351,6 @@ export default function create_orders() {
           </View>
 
           <View style={styles.headerRight}>
-            <Text style={styles.refreshText}>↻ Làm mới</Text>
-
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>👤</Text>
             </View>
@@ -466,7 +459,7 @@ export default function create_orders() {
               Địa chỉ bốc hàng *
             </Text>
             {/* form lấy địa chỉ */}
-            <AddressPicker initialAddress={initialSenderAddress} getsenderaddRess={getsenderaddRess} />
+            <AddressPicker value={order.senderAddress} onChange={setSenderAddress} />
 
 
           </View>
@@ -506,7 +499,7 @@ export default function create_orders() {
             <Text style={styles.label}>
               Địa chỉ trả hàng *
             </Text>
-            <AddressPicker recipientAddress={recipientAddress} />
+            <AddressPicker value={order.recipientAddress} onChange={setRecipientAddress} />
           </View>
 
           {/* Section 3: Thông số hàng hóa */}
@@ -543,31 +536,28 @@ export default function create_orders() {
                 <TouchableOpacity style={styles.containerTypeButton} onPress={() => { setShowContainerTypes(!showContainerTypes) }}>
                   <Text style={[
                     styles.containerTypeText,
-                    !order.selectedValue && styles.placeholderText,
-                  ]}>{order.selectedValue || "Chọn quy cách"}</Text>
+                    !order.containerTypes && styles.placeholderText,
+                  ]}>{order.containerTypes || "Chọn quy cách"}</Text>
                   <Text >⌄</Text>
                 </TouchableOpacity>
-                {showContainerTypes && (
-                  <View style={styles.containerTypeList}>
-                    {
-                      CONTAINER_TYPES.map((type) => (
-                        <TouchableOpacity key={type.id}
-                          onPress={() => {
-                            setShowContainerTypes(!showContainerTypes), setOrder(prev => ({
-                              ...prev,
-                              selectedValue: type.name,
-                            }))
-                          }}
-                          style={styles.containerTypeItem}
-                          activeOpacity={0.7}>
-                          <Text >{type.name}</Text>
-                        </TouchableOpacity>
-                      ))
-                    }
-                  </View>
-                )}
               </View>
             </View>
+
+            {showContainerTypes && (
+              <View style={styles.containerTypeList}>
+                {CONTAINER_TYPES.map((type) => (
+                  <TouchableOpacity key={type.id}
+                    onPress={() => {
+                      setShowContainerTypes(false);
+                      setOrder(prev => ({ ...prev, containerTypes: type.name }));
+                    }}
+                    style={styles.containerTypeItem}
+                    activeOpacity={0.7}>
+                    <Text >{type.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
 
 
 
@@ -585,10 +575,10 @@ export default function create_orders() {
                 editable={true}
                 onChangeText={(text) => setOrder(prev => ({
                   ...prev,
-                  sealnumber: text,
+                  sealNumber: text,
                 })
                 )}
-                value={order.sealnumber}
+                value={order.sealNumber}
               />
             </View>
 
@@ -596,10 +586,8 @@ export default function create_orders() {
               label="Tiền cước vận tải đề xuất (VNĐ)"
               onChangeText={(text) => setOrder(prev => ({
                 ...prev,
-                payment: Number(text.replace(/\D/g, '')),
-
-              })
-              )}
+                payment: text.replace(/\D/g, ''),
+              }))}
               value={order.payment}
               suffix="₫"
             />
@@ -711,6 +699,16 @@ export default function create_orders() {
               </Text>
             </TouchableOpacity>
 
+            {Platform.OS === 'ios' && showIosPicker && (
+              <DateTimePicker
+                value={order.pickupDeadline}
+                mode="datetime"
+                display="spinner"
+                minimumDate={new Date()}
+                onChange={onIosChange}
+              />
+            )}
+
 
 
 
@@ -745,16 +743,17 @@ export default function create_orders() {
             <Text style={styles.statusLabel}>TRẠNG THÁI BIỂU MẪU</Text>
             <View style={styles.statusRow}>
               <View style={styles.statusDot} />
-              <Text style={styles.statusText}>Sẵn sàng lưu</Text>
+              <Text style={styles.statusText}>{submitting ? 'Đang gửi...' : 'Sẵn sàng lưu'}</Text>
             </View>
           </View>
 
-
-          <View style={styles.createButton}>
-            <TouchableOpacity onPress={submit}>
-              <Text style={styles.createButtonText}>✓ Tạo vận đơn</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={[styles.createButton, submitting && { opacity: 0.6 }]}
+            onPress={submit}
+            disabled={submitting}
+          >
+            <Text style={styles.createButtonText}>{submitting ? 'Đang tạo...' : '✓ Tạo vận đơn'}</Text>
+          </TouchableOpacity>
 
 
         </View>
@@ -912,12 +911,7 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   containerTypeList: {
-    position: 'absolute',
-    top: 76,
-    left: 0,
-    right: 0,
-    zIndex: 1000,
-    elevation: 5,
+    marginTop: 6,
 
     borderWidth: 1,
     borderColor: '#D3E4FE',

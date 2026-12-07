@@ -1,3 +1,8 @@
+// ✏️ SỬA: Màn đăng ký tài xế (form + tải 4 ảnh giấy tờ, gửi POST /auth/register dạng multipart).
+// Đợt này chỉ dọn lỗi lint, KHÔNG đổi logic đăng ký:
+//   - đổi tên component thành chữ hoa (RegisterDriver) để hook hợp lệ;
+//   - bỏ import `Image` và biến `response` không dùng;
+//   - nút Back dùng goBackSafe thay router.back().
 import * as ImagePicker from 'expo-image-picker';
 import React, { useState } from 'react';
 import {
@@ -11,11 +16,12 @@ import {
     Pressable,
     TouchableOpacity,
     Alert,
-    Image,
     KeyboardAvoidingView,
     Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+// ✏️ Hàm quay lại màn trước một cách an toàn (dùng cho nút Back ở header)
+import { goBackSafe } from '../utils/navigation';
 import axiosClient from '../api/axiosClient';
 const C = {
     primary: '#00193C',
@@ -68,7 +74,9 @@ const DOCUMENTS = [
     },
 ];
 
-export default function register_driver() {
+// ✏️ Tên component viết HOA chữ đầu (RegisterDriver). Trước đây là `register_driver` (chữ thường)
+// nên React không nhận ra là component và các hook (useState, useRouter) bị báo lỗi.
+export default function RegisterDriver() {
     const router = useRouter();
 
     // const [fullName, setFullName] = useState('');
@@ -221,7 +229,8 @@ export default function register_driver() {
         try {
             setSubmitting(true);
             const formData = buildFormData();
-            const response = await axiosClient.post('/auth/register', formData, {
+            // ✏️ Không cần giữ kết quả trả về (trước là `const response`, biến không dùng gây cảnh báo lint) nên bỏ phần gán
+            await axiosClient.post('/auth/register', formData, {
                 headers: {
                     'Content-Type': 'multipart/form-data',
                 },
@@ -257,7 +266,8 @@ export default function register_driver() {
                 <View style={styles.header}>
                     <Pressable
                         style={styles.backButton}
-                        onPress={() => router.back()}
+                        // ✏️ Dùng goBackSafe thay router.back(): nếu không có màn trước để quay lại thì vẫn đi về màn hợp lý, không bị lỗi
+                        onPress={() => goBackSafe(router)}
                     >
                         <Text style={styles.backIcon}>‹</Text>
                     </Pressable>

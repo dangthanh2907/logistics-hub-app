@@ -1,319 +1,161 @@
-
-import { useState } from 'react';
-import {
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
-} from 'react-native';
-//import { useRouter } from 'expo-router';
-
+// ✏️ SỬA: File này là "thẻ đơn hàng" hiển thị 1 đơn trong danh sách (dùng cho cả SENDER và DRIVER).
+// ✏️ Vì sao sửa: bản cũ chỉ dành cho driver, và khi bấm "Xem chi tiết" thì nó THAY THẾ cả thẻ
+// ✏️ bằng màn chi tiết => danh sách bị mất vị trí cuộn. Bản mới viết lại để dùng chung qua prop `role`.
+// ✏️ Cách hoạt động:
+// ✏️   1. Thẻ hiện tóm tắt: mã đơn, trạng thái, hàng hoá, địa chỉ lấy/giao, SĐT người nhận, phí vận chuyển.
+// ✏️   2. Bấm "Xem chi tiết" => mở Order_detail bên trong <Modal> (phủ lên trên, danh sách bên dưới vẫn giữ nguyên).
+// ✏️   3. Chỉ DRIVER + đơn PENDING mới thấy nút "Nhận đơn" (gọi hàm submit do màn cha truyền xuống).
+// Thẻ đơn hàng dùng chung cho sender và driver.
+// Props:
+//  - order, role ('SENDER' | 'DRIVER')
+//  - submit(order): driver bấm "Nhận đơn" (chỉ hiện với đơn PENDING khi role = DRIVER)
+//  - onChanged(): gọi khi trạng thái đơn đổi trong màn chi tiết để danh sách cha tải lại
+//  - onDelivered(): driver giao xong => cha chuyển sang tab "Đã hoàn thành"
+// Chi tiết mở bằng Modal nên không làm mất vị trí cuộn của danh sách (bản cũ thay cả thẻ bằng màn chi tiết).
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'react-native';
+import { useState } from 'react';
+import { Image, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { formatCurrency, getStatusColor, getStatusText } from '../../utils/order';
 import Order_detail from './Order_detail';
 
+// ✏️ Component thẻ đơn; `role` mặc định là 'DRIVER' nếu màn cha không truyền.
+const OrderCard = ({ order, role = 'DRIVER', submit, onChanged, onDelivered }) => {
+  // ✏️ State: true thì hiện Modal chi tiết, false thì ẩn.
+  const [showDetail, setShowDetail] = useState(false);
 
-const OrderCard = (props) => { // order là cái nhận từ cha xuống, còn submit là cái khi bấm nút thì ở cha nhận
-  //const router = useRouter(); 
-
-  const [showDetail, setShowDetail] = useState(false);// us heienj thị deital
-
-  const getStatusText = (status) => {
-    switch (status) {
-      case 'PENDING':
-        return 'Đang chờ nhận';
-
-      case 'ASSIGNED':
-        return 'Đã nhận đơn';
-
-      case 'PICKING_UP':
-        return 'Đang lấy hàng';
-
-      case 'DELIVERING':
-        return 'Đang giao';
-
-      case 'DELIVERED':
-        return 'Đã giao';
-
-      default:
-        return status;
-    }
-  };
-
-  // hàm để gọi và truyền order xuống cho detail
-  const detail_order = () => {
-    setShowDetail(!showDetail); // hiện detail
-  };
-
-  if (showDetail) {
-    return (
-      <Order_detail
-        detail_order={detail_order}
-        order={props.order}
-        getStatusText={getStatusText}
-        changefinish={props.changefinish}
-        getorderfinish={props.getorderfinish}
-        getorderworking={props.getorderworking}
-      />
-    );
-  }
-
-  const statusColors = {
-    PENDING: {
-      background: '#FFF7ED',
-      text: '#C2410C',
-      dot: '#F59E0B',
-    },
-    ASSIGNED: {
-      background: '#EFF6FF',
-      text: '#1D4ED8',
-      dot: '#3B82F6',
-    },
-    PICKING_UP: {
-      background: '#F5F3FF',
-      text: '#6D28D9',
-      dot: '#8B5CF6',
-    },
-    DELIVERING: {
-      background: '#ECFEFF',
-      text: '#0E7490',
-      dot: '#06B6D4',
-    },
-    DELIVERED: {
-      background: '#F0FDF4',
-      text: '#15803D',
-      dot: '#22C55E',
-    },
-  };
-
-  const currentStatus = statusColors[props.order.status] || {
-    background: '#F1F5F9',
-    text: '#475569',
-    dot: '#94A3B8',
-  };
-
-  const isPending = props.order.status === 'PENDING';
-
-  const payment =
-    props.order.payment != null
-      ? Number(props.order.payment).toLocaleString('vi-VN') + ' ₫'
-      : 'Chưa xác định';
+  // ✏️ Lấy bộ màu (nền, chấm, chữ) tương ứng với trạng thái đơn để tô huy hiệu trạng thái.
+  const currentStatus = getStatusColor(order.status);
+  // ✏️ Chỉ driver và đơn đang PENDING (chưa ai nhận) mới được bấm "Nhận đơn"; `!!submit` đảm bảo có hàm nhận đơn.
+  const canAccept = role === 'DRIVER' && order.status === 'PENDING' && !!submit;
 
   return (
     <View style={styles.orderCard}>
+      {/* ✏️ Modal chứa màn chi tiết: nằm trên danh sách nên không làm mất vị trí cuộn.
+          onRequestClose = nút Back của Android cũng đóng được Modal. */}
+      <Modal visible={showDetail} animationType="slide" onRequestClose={() => setShowDetail(false)}>
+        <Order_detail
+          order={order}
+          role={role}
+          onClose={() => setShowDetail(false)}
+          onChanged={onChanged}
+          // ✏️ Driver giao xong: đóng Modal trước, rồi báo cho màn cha (dấu ?. = chỉ gọi nếu có hàm) để chuyển tab.
+          onDelivered={() => {
+            setShowDetail(false);
+            onDelivered?.();
+          }}
+        />
+      </Modal>
 
-      {/* Header: Mã vận đơn và trạng thái */}
+      {/* ✏️ Phần đầu thẻ: mã đơn + mã vận đơn bên trái, huy hiệu trạng thái bên phải */}
       <View style={styles.cardHeader}>
         <View style={styles.orderHeaderInfo}>
-          <Text style={styles.orderId}>
-            #{props.order.orderId}
-          </Text>
-
+          <Text style={styles.orderId}>#{order.orderId}</Text>
           <View style={styles.trackingContainer}>
-            <Ionicons
-              name="barcode-outline"
-              size={14}
-              color="#64748B"
-            />
-            <Text style={styles.tracking} numberOfLines={1}>
-              {props.order.trackingNumber}
-            </Text>
+            <Ionicons name="barcode-outline" size={14} color="#64748B" />
+            <Text style={styles.tracking} numberOfLines={1}>{order.trackingNumber}</Text>
           </View>
         </View>
 
-        <View
-          style={[
-            styles.status,
-            { backgroundColor: currentStatus.background },
-          ]}
-        >
-          <View
-            style={[
-              styles.statusDot,
-              { backgroundColor: currentStatus.dot },
-            ]}
-          />
-          <Text
-            style={[
-              styles.statusText,
-              { color: currentStatus.text },
-            ]}
-          >
-            {getStatusText(props.order.status)}
-          </Text>
+        {/* ✏️ Huy hiệu trạng thái: màu lấy từ getStatusColor, chữ tiếng Việt lấy từ getStatusText (utils/order.js) */}
+        <View style={[styles.status, { backgroundColor: currentStatus.background }]}>
+          <View style={[styles.statusDot, { backgroundColor: currentStatus.dot }]} />
+          <Text style={[styles.statusText, { color: currentStatus.text }]}>{getStatusText(order.status)}</Text>
         </View>
       </View>
 
-      {/* Thông tin hàng hóa */}
+      {/* ✏️ Phần hàng hoá: có ảnh thì hiện ảnh, không có thì hiện icon hộp làm hình thay thế */}
       <View style={styles.productSection}>
-        {props.order.imageUrl ? (
-          <Image
-            source={{ uri: props.order.imageUrl }}
-            style={styles.orderImage}
-            resizeMode="cover"
-          />
+        {order.imageUrl ? (
+          <Image source={{ uri: order.imageUrl }} style={styles.orderImage} resizeMode="cover" />
         ) : (
           <View style={styles.imagePlaceholder}>
-            <Ionicons
-              name="cube-outline"
-              size={30}
-              color="#94A3B8"
-            />
+            <Ionicons name="cube-outline" size={30} color="#94A3B8" />
           </View>
         )}
-
         <View style={styles.productInfo}>
-          <Text style={styles.sectionLabel}>
-            HÀNG HÓA
-          </Text>
-
-          <Text style={styles.productName} numberOfLines={2}>
-            {props.order.itemDescription || 'Chưa có mô tả hàng hóa'}
-          </Text>
-
-          <View style={styles.productTag}>
-            <Ionicons
-              name="cube-outline"
-              size={13}
-              color="#0369A1"
-            />
-            <Text style={styles.productTagText}>
-              Chi tiết kiện hàng
-            </Text>
-          </View>
+          <Text style={styles.sectionLabel}>HÀNG HÓA</Text>
+          <Text style={styles.productName} numberOfLines={2}>{order.itemDescription || 'Chưa có mô tả hàng hóa'}</Text>
+          {/* ✏️ Chỉ hiện nhãn loại container khi đơn có dữ liệu này (!! ép về true/false để tránh render chuỗi rỗng) */}
+          {!!order.containerTypes && (
+            <View style={styles.productTag}>
+              <Ionicons name="cube-outline" size={13} color="#0369A1" />
+              <Text style={styles.productTagText} numberOfLines={1}>{order.containerTypes}</Text>
+            </View>
+          )}
         </View>
       </View>
 
       <View style={styles.divider} />
 
-      {/* địa chỉ người gửi */}
+      {/* ✏️ 3 dòng thông tin: địa chỉ lấy hàng, địa chỉ giao hàng, SĐT người nhận (thiếu dữ liệu thì hiện chữ mặc định bằng ||) */}
       <View style={styles.infoRow}>
         <View style={styles.infoIcon}>
-          <Ionicons
-            name="business-outline"
-            size={18}
-            color="#0369A1"
-          />
+          <Ionicons name="business-outline" size={18} color="#0369A1" />
         </View>
-
         <View style={styles.infoText}>
-          <Text style={styles.infoLabel}>
-            ĐỊA CHỈ LẤY HÀNG
-          </Text>
-          <Text style={styles.infoTitle}>
-            {props.order.senderAddress || 'Chưa có địa chỉ người gửi'}
-          </Text>
+          <Text style={styles.infoLabel}>ĐỊA CHỈ LẤY HÀNG</Text>
+          <Text style={styles.infoTitle}>{order.senderAddress || 'Chưa có địa chỉ người gửi'}</Text>
         </View>
       </View>
 
-      {/* địa chỉ người nhận */}
       <View style={styles.infoRow}>
         <View style={styles.infoIcon}>
-          <Ionicons
-            name="location-outline"
-            size={18}
-            color="#0369A1"
-          />
+          <Ionicons name="location-outline" size={18} color="#0369A1" />
         </View>
-
         <View style={styles.infoText}>
-          <Text style={styles.infoLabel}>
-            ĐỊA CHỈ GIAO HÀNG
-          </Text>
-          <Text style={styles.infoTitle}>
-            {props.order.recipientAddress || 'Chưa có địa chỉ người nhận'}
-          </Text>
+          <Text style={styles.infoLabel}>ĐỊA CHỈ GIAO HÀNG</Text>
+          <Text style={styles.infoTitle}>{order.recipientAddress || 'Chưa có địa chỉ người nhận'}</Text>
         </View>
       </View>
 
-      {/* Số điện thoại người nhận */}
       <View style={styles.infoRow}>
         <View style={styles.infoIcon}>
-          <Ionicons
-            name="call-outline"
-            size={18}
-            color="#0369A1"
-          />
+          <Ionicons name="call-outline" size={18} color="#0369A1" />
         </View>
-
         <View style={styles.infoText}>
-          <Text style={styles.infoLabel}>
-            SỐ ĐIỆN THOẠI NGƯỜI NHẬN
-          </Text>
-          <Text style={styles.infoTitle}>
-            {props.order.recipientPhone || 'Chưa có số điện thoại'}
-          </Text>
+          <Text style={styles.infoLabel}>SỐ ĐIỆN THOẠI NGƯỜI NHẬN</Text>
+          <Text style={styles.infoTitle}>{order.recipientPhone || 'Chưa có số điện thoại'}</Text>
         </View>
       </View>
 
-      {/* Chi phí vận chuyển */}
+      {/* ✏️ Khung phí vận chuyển, formatCurrency đổi số thành dạng tiền dễ đọc */}
       <View style={styles.codBox}>
         <View style={styles.costInfo}>
           <View style={styles.costIcon}>
-            <Ionicons
-              name="wallet-outline"
-              size={19}
-              color="#15803D"
-            />
+            <Ionicons name="wallet-outline" size={19} color="#15803D" />
           </View>
-
           <View style={styles.costTextContainer}>
-            <Text style={styles.codLabel}>
-              Chi phí vận chuyển
-            </Text>
-            <Text style={styles.costDescription}>
-              Phí giao hàng của đơn
-            </Text>
+            <Text style={styles.codLabel}>Chi phí vận chuyển</Text>
+            <Text style={styles.costDescription}>Phí giao hàng của đơn</Text>
           </View>
         </View>
-
-        <Text style={styles.codValue}>
-          {payment}
-        </Text>
+        <Text style={styles.codValue}>{formatCurrency(order.payment)}</Text>
       </View>
 
+      {/* ✏️ Nút chính: nếu được phép nhận đơn thì bấm = nhận đơn (submit), ngược lại bấm = mở chi tiết.
+          Màu/biểu tượng/chữ cũng đổi theo canAccept. */}
       <TouchableOpacity
-        style={[
-          styles.acceptButton,
-          !isPending && styles.detailButton,
-        ]}
-        //onPress={() => submit(order)} // ?. có nghĩa là nếu nút onpress có tồn tại thì gọi không thì thôi
-        onPress={() => {
-          if (props.order.status === 'PENDING') {
-            props.submit(props.order);
-          }
-          else {
-            detail_order();
-
-          }
-        }}
+        style={[styles.acceptButton, !canAccept && styles.detailButton]}
+        onPress={() => (canAccept ? submit(order) : setShowDetail(true))}
         activeOpacity={0.8}
       >
-        <Ionicons
-          name={isPending ? 'checkmark-circle-outline' : 'eye-outline'}
-          size={19}
-          color="#FFFFFF"
-        />
-
-        <Text style={styles.acceptText}>
-          {props.order.status === 'PENDING'
-            ? 'Nhận đơn'
-            : 'Xem chi tiết'}
-        </Text>
-
-        <Ionicons
-          name="arrow-forward"
-          size={18}
-          color="#FFFFFF"
-        />
+        <Ionicons name={canAccept ? 'checkmark-circle-outline' : 'eye-outline'} size={19} color="#FFFFFF" />
+        <Text style={styles.acceptText}>{canAccept ? 'Nhận đơn' : 'Xem chi tiết'}</Text>
+        <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
       </TouchableOpacity>
+
+      {/* driver vẫn muốn xem chi tiết đơn PENDING trước khi nhận */}
+      {canAccept && (
+        <TouchableOpacity style={styles.viewOnly} onPress={() => setShowDetail(true)}>
+          <Text style={styles.viewOnlyText}>Xem chi tiết</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 };
 
-
+// ✏️ Xuất component để các màn danh sách (sender/driver) import dùng.
 export default OrderCard;
-
 
 const styles = StyleSheet.create({
 
@@ -580,4 +422,6 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     marginBottom: 8,
   },
+  viewOnly: { alignItems: 'center', paddingVertical: 10 },
+  viewOnlyText: { color: '#075985', fontSize: 13, fontWeight: '600' },
 });

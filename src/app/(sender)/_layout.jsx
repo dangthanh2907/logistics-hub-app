@@ -1,31 +1,25 @@
+// Tab của SENDER: Trang chủ / Đơn hàng / Lịch sử. (Cá nhân + Thông báo là màn dùng chung ở src/app, mở từ header trang chủ)
+// ✏️ SỬA: bỏ NativeTabs (API unstable, tab không có icon) và hàng loạt import thừa; dùng JS Tabs giống driver cho thống nhất
+import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router/js-tabs';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
-import "../../global.css"; // Điều chỉnh đường dẫn tương ứng cho đúng vị trí file global.css so với _layout.tsx 
-import { NativeTabs } from 'expo-router/unstable-native-tabs'
-//SplashScreen.preventAutoHideAsync();
+const tabIcon = (active, inactive) =>
+  function TabIcon({ color, focused }) {
+    return <Ionicons name={focused ? active : inactive} size={24} color={color} />;
+  };
 
-export default function TabLayout() {
-    const colorScheme = useColorScheme();
-    return (
-    <NativeTabs>
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>
-          Home
-        </NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="order">
-        <NativeTabs.Trigger.Label>
-          order
-        </NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-
-
-
-
-    </NativeTabs>
+export default function SenderTabLayout() {
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: '#00193C',
+        tabBarInactiveTintColor: '#8E8E93',
+      }}
+    >
+      <Tabs.Screen name="sender_home" options={{ title: 'Trang chủ', tabBarIcon: tabIcon('home', 'home-outline') }} />
+      <Tabs.Screen name="order" options={{ title: 'Đơn hàng', tabBarIcon: tabIcon('cube', 'cube-outline') }} />
+      <Tabs.Screen name="history" options={{ title: 'Lịch sử', tabBarIcon: tabIcon('time', 'time-outline') }} />
+    </Tabs>
   );
-} 
+}

@@ -1,355 +1,206 @@
+// Tab "Đơn hàng" của DRIVER.
+// ✏️ SỬA so với bản cũ:
+//  - dùng useOrders (useFocusEffect) thay cho useEffect + setState => hết lỗi lint, tự tải lại khi quay lại tab
+//  - ô tìm kiếm trước đây chỉ là TextInput trang trí, giờ lọc thật theo mã vận đơn / người nhận / địa chỉ...
+//  - tab "Đã huỷ" trước đây bấm vào không hiện gì; giờ hiện đơn CANCELLED mà tài xế từng nhận
+//  - nhận đơn có trạng thái loading để không bấm 2 lần, lỗi hiển thị trong màn hình thay vì Alert mỗi lần tải
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
-import {
-  Alert,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import axiosClient from '../../api/axiosClient';
 import OrderCard from '../../components/orders/Order_card';
+import { useOrders } from '../../hooks/use-orders';
+import { matchOrderKeyword } from '../../utils/order';
+
 const OrderDriver = () => {
+  const [mainTab, setMainTab] = useState('available'); // 'available' = đơn có sẵn, 'mine' = đơn của tôi
+  const [myOrderTab, setMyOrderTab] = useState('working'); // 'working' | 'cancel' | 'finish'
+  const [keyword, setKeyword] = useState('');
+  const [accepting, setAccepting] = useState(false);
+  const [statusWork, setStatusWork] = useState(null); // null = chưa tải xong
+  const [turningOn, setTurningOn] = useState(false);
 
-  const [mainTab, setMainTab] = useState('available'); // us set 2 tab trong đơn hàng
+  // OFFLINE (nghỉ ngơi): chỉ làm việc với đơn hiện tại, không xem/nhận đơn mới
+  const isOffline = statusWork === 'OFFLINE';
 
-  const [orders, setOrders] = useState([]) // chưa order có sẵn
+  // tải lại mỗi lần vào tab để đồng bộ khi vừa đổi trạng thái ở trang chủ
+  useFocusEffect(
+    useCallback(() => {
+      axiosClient
+        .get('/users/search', { skipGlobalLoading: true })
+        .then((res) => setStatusWork(res.data?.statusWork ?? null))
+        .catch(() => {});
+    }, [])
+  );
 
-  const [myOrderTab, setMyOrderTab] = useState('working');   // Tab trạng thái bên trong "Đơn của tôi"
-
-  const [orderworking, setOrderworking] = useState([]); // us chứa order theo driver
-
-  const [orderfinish, setOrderfinish] = useState([]); // chứa đơn hàng đã hoàn thành
-
-  // hamf lấy các đơn hàng có sẵn cho tài xế
-  const getorderavailable = async () => {
+  const turnOnDuty = async () => {
+    if (turningOn) return;
+    setTurningOn(true);
     try {
-      const response = await axiosClient.get('/orders/available'); //gọi hàm get để lấy dữ liệu
-      setOrders(response.data);
+      const res = await axiosClient.put('/drivers/status', null, { params: { online: true }, skipGlobalLoading: true });
+      setStatusWork(res.data.statusWork);
+      available.reload();
+    } catch (err) {
+      Alert.alert('Không thể bật trực ca', err.response?.data?.message || 'Vui lòng thử lại!');
+    } finally {
+      setTurningOn(false);
     }
-    catch (error) {
-      const errorMsg = error.response?.data?.message || 'Vui lòng kiểm tra lại!';
-      Alert.alert('Lỗi tải dữ liệu', errorMsg);
-    }
-  }
-  //hàm gọi api đơn hàng theo tài xế 
-  const getorderworking = async () => {
-    try {
-      const respone = await axiosClient.get('/orders/driver');
-      setOrderworking(respone.data);
-    } catch (error) {
-      const errorMsg = error.response?.data?.message || 'Vui lòng kiểm tra lại!';
-      Alert.alert('Lỗi tải dữ liệu', errorMsg);
-    }
-  }
-  const getorderfinish = async() => {
-    try {
-        const respone = await axiosClient.get('/orders/driver/finish');
-        setOrderfinish(respone.data);
-    } catch(error) {
-      const errorMsg = error.response?.data?.message || 'Vui lòng kiểm tra lại!';
-      Alert.alert('Lỗi tải dữ liệu', errorMsg);
-    }
-  }
+  };
 
+  const available = useOrders('/orders/available');
+  const mine = useOrders('/orders/driver'); // tất cả đơn của tài xế, tự chia theo status bên dưới
+  const finished = useOrders('/orders/driver/finish');
 
-  // hàm này sẽ lấy dữ liệu khi trang này render
-  useEffect(() => {
+  const refreshing = available.refreshing || mine.refreshing || finished.refreshing;
+  const onRefresh = () => {
+    available.onRefresh();
+    mine.onRefresh();
+    finished.onRefresh();
+  };
+  const reloadAll = () => {
+    available.reload();
+    mine.reload();
+    finished.reload();
+  };
 
-    getorderavailable();
-    getorderworking();
-    getorderfinish();
-  }, [])
+  const filter = (list) => list.filter((o) => matchOrderKeyword(o, keyword));
+  const availableList = filter(available.orders);
+  const workingList = filter(mine.orders.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED'));
+  const cancelList = filter(mine.orders.filter((o) => o.status === 'CANCELLED'));
+  const finishList = filter(finished.orders);
 
-
-  // hàm này sẽ lấy orderid và rồi gửi về backend
+  // gửi orderId về backend để nhận đơn
   const handleReceiveOrder = async (order) => {
+    if (accepting) return;
+    if (isOffline) {
+      Alert.alert('Đang nghỉ ngơi', 'Bạn cần bật trạng thái làm việc (trực ca) để nhận đơn mới.');
+      return;
+    }
+    setAccepting(true);
     try {
       await axiosClient.put(`/orders/${order.orderId}/assign`);
       Alert.alert('Thành công', `Bạn đã nhận đơn hàng #${order.orderId}!`);
-
-      getorderavailable(); // gọi lại hàm lấy order để đồng bộ danh sách mới nhất
-
-      getorderworking();// gọi lại hàm ddeer l;ấy order đồng bộ danh sách
-
-      setMainTab("mine"); // chuyển qua đơn hàng của tôi
-
-      setMyOrderTab("working") // mục đang làm việc 
-      console.log("Thông tin đơn hàng khi nhận ",order);
-      
-
+      reloadAll(); // đồng bộ cả 3 danh sách
+      setMainTab('mine');
+      setMyOrderTab('working');
     } catch (error) {
-      const errorMsg = error.response?.data?.message || 'Vui lòng kiểm tra lại!';
-      Alert.alert('Đã có lỗi xảy ra', errorMsg);
+      Alert.alert('Không thể nhận đơn', error.response?.data?.message || 'Vui lòng kiểm tra lại!');
+    } finally {
+      setAccepting(false);
     }
-  }
+  };
 
+  const loading = available.loading || mine.loading || finished.loading;
+  const error = mainTab === 'available' ? available.error : mine.error;
 
-  // hàm thay đổi state thành finish dể hiện thị các đơn đẫ hoàn thành
-  const changefinish = () => {
-    setMyOrderTab("finish");
-  }
+  let list = availableList;
+  if (mainTab === 'mine') list = myOrderTab === 'working' ? workingList : myOrderTab === 'cancel' ? cancelList : finishList;
 
-  const ordernotdeliverd = orderworking.filter((order)=>order.status != "DELIVERED") // lọc các đơn hàng mà status không phải là DELIVERED
+  const emptyText = keyword
+    ? 'Không tìm thấy đơn phù hợp'
+    : mainTab === 'available'
+      ? 'Không có đơn hàng nào có sẵn'
+      : 'Bạn chưa có đơn hàng nào ở mục này';
+
+  const subFilters = [
+    { key: 'working', label: 'Đang làm việc' },
+    { key: 'cancel', label: 'Đã huỷ' },
+    { key: 'finish', label: 'Đã hoàn thành' },
+  ];
+
   return (
-    <View style={styles.container}>
-
-      {/* Header */}
+    <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Đơn hàng</Text>
-
-          <Text style={styles.subtitle}>
-            Quản lý và nhận các đơn hàng mới
-          </Text>
+          <Text style={styles.subtitle}>Quản lý và nhận các đơn hàng mới</Text>
         </View>
-
-        <TouchableOpacity style={styles.refreshButton}>
-          <Ionicons
-            name="refresh-outline"
-            size={22}
-            color="#075985"
-          />
+        <TouchableOpacity style={styles.refreshButton} onPress={onRefresh}>
+          <Ionicons name="refresh-outline" size={22} color="#075985" />
         </TouchableOpacity>
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={loading || turningOn ? undefined : <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-
-        {/* Search */}
         <View style={styles.searchBox}>
-          <Ionicons
-            name="search-outline"
-            size={20}
-            color="#64748B"
-          />
-
+          <Ionicons name="search-outline" size={20} color="#64748B" />
           <TextInput
             style={styles.searchInput}
             placeholder="Tìm kiếm đơn hàng..."
             placeholderTextColor="#94A3B8"
+            value={keyword}
+            onChangeText={setKeyword}
           />
+          {!!keyword && (
+            <TouchableOpacity onPress={() => setKeyword('')}>
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          )}
         </View>
-
-
-        {/* ========================= */}
-        {/* TAB CHÍNH                  */}
-        {/* ========================= */}
 
         <View style={styles.mainTabContainer}>
-          {/* Tất cả đơn có sẵn */}
-          <TouchableOpacity
-            style={[
-              styles.mainTab,
-              mainTab === 'available' && styles.mainTabActive,
-            ]}
-            onPress={() => setMainTab('available')}
-          >
-            <Ionicons
-              name="cube-outline"
-              size={18}
-              color={
-                mainTab === 'available'
-                  ? '#FFFFFF'
-                  : '#64748B'
-              }
-            />
-            <Text
-              style={[
-                styles.mainTabText,
-                mainTab === 'available' &&
-                styles.mainTabTextActive,
-              ]}
-            >
-              Tất cả đơn
-            </Text>
+          <TouchableOpacity style={[styles.mainTab, mainTab === 'available' && styles.mainTabActive]} onPress={() => setMainTab('available')}>
+            <Ionicons name="cube-outline" size={18} color={mainTab === 'available' ? '#FFFFFF' : '#64748B'} />
+            <Text style={[styles.mainTabText, mainTab === 'available' && styles.mainTabTextActive]}>Tất cả đơn</Text>
           </TouchableOpacity>
-
-
-          {/* Đơn của tôi */}
-          <TouchableOpacity
-            style={[
-              styles.mainTab,
-              mainTab === 'mine' && styles.mainTabActive,
-            ]}
-            onPress={() => setMainTab('mine')}
-          >
-            <Ionicons
-              name="person-outline"
-              size={18}
-              color={
-                mainTab === 'mine'
-                  ? '#FFFFFF'
-                  : '#64748B'
-              }
-            />
-
-            <Text
-              style={[
-                styles.mainTabText,
-                mainTab === 'mine' &&
-                styles.mainTabTextActive,
-              ]}
-            >
-              Đơn của tôi
-            </Text>
+          <TouchableOpacity style={[styles.mainTab, mainTab === 'mine' && styles.mainTabActive]} onPress={() => setMainTab('mine')}>
+            <Ionicons name="person-outline" size={18} color={mainTab === 'mine' ? '#FFFFFF' : '#64748B'} />
+            <Text style={[styles.mainTabText, mainTab === 'mine' && styles.mainTabTextActive]}>Đơn của tôi</Text>
           </TouchableOpacity>
-
         </View>
 
-
         {mainTab === 'mine' && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.filterScroll}
-
-          >
-
-            {/* Tất cả */}
-            <TouchableOpacity
-              style={[
-                styles.filter,
-                myOrderTab === 'working' &&
-                styles.filterActive,
-              ]}
-              onPress={() => setMyOrderTab('working')}
-            >
-              <Text
-                style={
-                  myOrderTab === 'working'
-                    ? styles.filterActiveText
-                    : styles.filterText
-                }
-              >
-                Đang làm việc
-              </Text>
-            </TouchableOpacity>
-
-
-            {/* Đã huỷ */}
-            <TouchableOpacity
-              style={[
-                styles.filter,
-                myOrderTab === 'cancle' &&
-                styles.filterActive,
-              ]}
-              onPress={() => setMyOrderTab('cancle')}
-            >
-              <Text
-                style={
-                  myOrderTab === 'cancle'
-                    ? styles.filterActiveText
-                    : styles.filterText
-                }
-              >
-                Đã huỷ
-              </Text>
-            </TouchableOpacity>
-
-            {/* Đã hoàn thành */}
-            <TouchableOpacity
-              style={[
-                styles.filter,
-                myOrderTab === 'finish' &&
-                styles.filterActive,
-              ]}
-              onPress={() => setMyOrderTab('finish')}
-            >
-              <Text
-                style={
-                  myOrderTab === 'finish'
-                    ? styles.filterActiveText
-                    : styles.filterText
-                }
-              >
-                Đã hoàn thành
-              </Text>
-            </TouchableOpacity>
-
-
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
+            {subFilters.map((f) => (
+              <TouchableOpacity key={f.key} style={[styles.filter, myOrderTab === f.key && styles.filterActive]} onPress={() => setMyOrderTab(f.key)}>
+                <Text style={myOrderTab === f.key ? styles.filterActiveText : styles.filterText}>{f.label}</Text>
+              </TouchableOpacity>
+            ))}
           </ScrollView>
         )}
 
-        {
-          mainTab === 'available' && (
-            <View >
-              {
-                orders.length === 0 ? (
-                  <Text style={styles.emptyText}>Không có đơn hàng nào có sẵn</Text>
-                ) : (
-                  orders.map((order) => (
-                    <OrderCard
-                      key={order.orderId}
-                      order={order}
-                      submit={handleReceiveOrder}
-  
-                    />
-                  ))
-                )
-              }
-            </View>
-          )
-        }
-
-        {
-          myOrderTab === 'working' && mainTab === 'mine' && (
-            <View>
-              {
-                ordernotdeliverd.length === 0 ? (
-                  <Text style={styles.emptyText}>Bạn không có đơn hàng nào </Text>
-                ) : (
-                  ordernotdeliverd.map((order) => (
-                    <OrderCard
-                      key={order.orderId}
-                      order={order}
-                      changefinish={changefinish}
-                      getorderfinish={getorderfinish} // gửi hàm lấy các đơn hàng đã hoàn thành xuống 
-                      getorderworking = {getorderworking } // gửi hàm này để cập nhật lại working sau khi hoàn tất giao hàng
-                    />
-                  ))
-                )
-
-              }
-            </View>
-          )
-        }
-        {
-          myOrderTab === 'finish'&& mainTab === 'mine' && (
-            <View>
-              {
-                orderfinish.length === 0  ? (
-                  <Text style={styles.emptyText}>Bạn không có đơn hàng nào </Text>
-                ) : (
-                  orderfinish.map((order) => (
-                    <OrderCard
-                      key={order.orderId}
-                      order={order}
-                    />
-                  ))
-                )
-
-              }
-            </View>
-          )
-        }
-
-
-
-
+        {mainTab === 'available' && isOffline ? (
+          <View style={styles.offlineBox}>
+            <Ionicons name="moon-outline" size={40} color="#64748B" />
+            <Text style={styles.offlineTitle}>Bạn đang nghỉ ngơi</Text>
+            <Text style={styles.offlineText}>
+              Hãy bật trạng thái làm việc (trực ca) để xem và nhận đơn hàng mới. Khi nghỉ ngơi, bạn chỉ có thể làm việc với đơn hiện tại.
+            </Text>
+            <TouchableOpacity style={[styles.offlineButton, turningOn && { opacity: 0.6 }]} onPress={turnOnDuty} disabled={turningOn}>
+              {turningOn ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.offlineButtonText}>Bật trực ca</Text>}
+            </TouchableOpacity>
+          </View>
+        ) : loading ? (
+          <ActivityIndicator style={{ marginTop: 40 }} size="large" color="#075985" />
+        ) : list.length === 0 ? (
+          <Text style={styles.emptyText}>{error || emptyText}</Text>
+        ) : (
+          list.map((order) => (
+            <OrderCard
+              key={order.orderId}
+              order={order}
+              role="DRIVER"
+              submit={mainTab === 'available' ? handleReceiveOrder : undefined}
+              onChanged={reloadAll}
+              onDelivered={() => {
+                setMainTab('mine');
+                setMyOrderTab('finish');
+              }}
+            />
+          ))
+        )}
       </ScrollView>
-
-    </View>
+    </SafeAreaView>
   );
 };
 
-
 export default OrderDriver;
-
 
 const styles = StyleSheet.create({
 
@@ -509,6 +360,30 @@ const styles = StyleSheet.create({
   /* ========================= */
   /* ORDER CARD                 */
   /* ========================= */
+  offlineBox: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 24,
+    marginTop: 24,
+    gap: 10,
+  },
+  offlineTitle: { fontSize: 17, fontWeight: '700', color: '#0F172A' },
+  offlineText: { fontSize: 14, color: '#64748B', textAlign: 'center', lineHeight: 20 },
+  offlineButton: {
+    marginTop: 6,
+    height: 46,
+    minWidth: 160,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: '#075985',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  offlineButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+
   emptyText: {
     textAlign: 'center',
     color: '#888',

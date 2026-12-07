@@ -1,295 +1,150 @@
+// ✏️ SỬA LẠI: chọn địa chỉ Tỉnh/TP -> Phường/Xã -> địa chỉ chi tiết.
+// Dạng "controlled": cha giữ giá trị trong state và truyền vào
+//   value    = { province: string, ward: string, addressDetail: string }
+//   onChange = (value) => void   (luôn trả đủ 3 field, không còn undefined/null như bản cũ)
+// Tỉnh/phường đang chọn được suy ra (derive) từ tên trong `value` + danh sách tải về,
+// nên không cần useEffect + setState để "đồng bộ" địa chỉ ban đầu (nguyên nhân lỗi lint + địa chỉ mặc định không hiện).
+// Dropdown nằm trong luồng layout (không position absolute / top cố định) nên không đè lên ô khác.
+import { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import { trackRequest } from '../../api/requestActivity';
 
+const API = 'https://provinces.open-api.vn/api/v2';
 
-import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  TextInput,
-} from 'react-native';
+export default function AddressPicker({ value, onChange }) {
+  const province = value?.province || '';
+  const ward = value?.ward || '';
+  const addressDetail = value?.addressDetail || '';
 
-export default function AddressPicker(props) {
-  const [isExpanded, setIsExpanded] = useState(false); // mở khi bấm vào tỉnh 
-  const [province, setProvince] = useState([]); // chứa danh sách tỉnh
-  const [seledtedpropvince, setSeledtedpropvince] = useState(null); // chứa tỉnh 
-  const [step, setStep] = useState("province"); // các bước để chọn tỉnh và xã
-  const [ward, setWard] = useState([]);// chứa danh sách phường , xã
-  const [selectedward, setSelectedward] = useState(null);
-  const [detailAddress, setDetailAddress] = useState('');
-  //lấy tất cả cá tỉnh
-  useEffect(() => {
-    fetch('https://provinces.open-api.vn/api/v2/p/') // gọi api đến công thông tin hành chính công việt nam
-      .then((res) => res.json()) // then() thực hiện 2 công việc khi mà fetch hoàn thành thành công  , .json chuyển thành dạng json
-      .then((data) => setProvince(data)) // để vào state
-      .catch((error) => {
-        console.log('Lỗi tải tỉnh/thành phố:', error);
-      });
-
-  }, []);// có [] chỉ gọi lần đầu khi component render
-
-
-  //lấy phường xã
-  useEffect(() => {
-    if (!seledtedpropvince) {
-      return;
-    }
-
-    fetch(`https://provinces.open-api.vn/api/v2/w/?province=${seledtedpropvince.code}`)// gọi api lấy các xã theo mã code 
-      .then((res) => res.json())
-      .then((data) => setWard(data))
-      .catch((error) => {
-        console.log('Lỗi tải phường xã:', error);
-      });
-  }, [seledtedpropvince]) // lắng gnhe seledtedpropvince thay đổi thì chạy useEffect
-  //console.log('Danh sách xâ:', ward);
-
-  const sendAddress = (address) => {
-    if (props.getsenderaddRess) {
-      props.getsenderaddRess(address);
-    }
-
-    if (props.recipientAddress) {
-      props.recipientAddress(address);
-    }
-  };
+  const [provinces, setProvinces] = useState([]);
+  const [wardState, setWardState] = useState({ code: null, list: [] }); // danh sách xã kèm mã tỉnh nó thuộc về
+  const [open, setOpen] = useState(null); // null | 'province' | 'ward'
 
   useEffect(() => {
-    if (!props.initialAddress || province.length === 0) return;
-    const matchedProvince = province.find(
-      item => item.name === props.initialAddress.province.trim()
-    );
-    const matchedWard = ward.find(
-      item => item.name === props.initialAddress.ward.trim()
-    );
-    setDetailAddress(props.initialAddress.addressDetail || '');
-    if (matchedProvince) {
-      setSeledtedpropvince(matchedProvince);
-    }
+    let cancelled = false;
+    trackRequest(() => fetch(`${API}/p/`).then((res) => res.json()))
+      .then((data) => !cancelled && setProvinces(Array.isArray(data) ? data : []))
+      .catch((error) => console.log('Lỗi tải tỉnh/thành phố:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-    if(matchedWard){
-      setSelectedward(matchedWard)
-    }
+  const selectedProvince = provinces.find((p) => p.name === province) || null;
+  const provinceCode = selectedProvince?.code ?? null;
 
-  }, [props.initialAddress, province,ward]); // lắng nghe biến có thayd dổi không có thì chạy 
-  
+  useEffect(() => {
+    if (provinceCode === null) return;
+    let cancelled = false;
+    trackRequest(() => fetch(`${API}/w/?province=${provinceCode}`).then((res) => res.json()))
+      .then((data) => !cancelled && setWardState({ code: provinceCode, list: Array.isArray(data) ? data : [] }))
+      .catch((error) => console.log('Lỗi tải phường xã:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [provinceCode]);
+
+  // chỉ dùng danh sách xã nếu nó đúng của tỉnh đang chọn (tránh hiện xã của tỉnh cũ trong lúc tải)
+  const wards = wardState.code === provinceCode ? wardState.list : [];
+
+  const emit = (patch) => onChange?.({ province, ward, addressDetail, ...patch });
+
   return (
     <View style={styles.container}>
-
-
-
-      {/* trường chọn tỉnh */}
-      <TouchableOpacity
-        style={styles.selectBox}
-        onPress={() => {
-          setIsExpanded(!isExpanded) // nếu người dùng chọn thì mở dropdown
-          setStep("province") // hiện province
-
-        }}
-      >
-        <Text style={styles.selectText}>
-          {/* nếu chưa chọn thì hiện Chọn tỉnh/thành phố... còn nếu chọn thì hiện nên đã chọn */}
-          {seledtedpropvince ? seledtedpropvince.name : "Chọn tỉnh/thành phố..."}
-        </Text>
-
+      <TouchableOpacity style={styles.selectBox} onPress={() => setOpen(open === 'province' ? null : 'province')}>
+        <Text style={[styles.selectText, !province && styles.placeholder]}>{province || 'Chọn tỉnh/thành phố...'}</Text>
         <Text>⌄</Text>
       </TouchableOpacity>
 
-      {/* phường xã */}
+      {open === 'province' && (
+        <View style={styles.dropdown}>
+          <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {provinces.length === 0 && <Text style={styles.empty}>Đang tải danh sách...</Text>}
+            {provinces.map((p) => (
+              <TouchableOpacity
+                key={p.code}
+                style={styles.item}
+                onPress={() => {
+                  // đổi tỉnh thì phải bỏ phường/xã cũ
+                  emit({ province: p.name, ward: p.name === province ? ward : '' });
+                  setOpen('ward');
+                }}
+              >
+                <Text style={styles.itemText}>{p.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
       <TouchableOpacity
-        style={styles.selectBox}
-        onPress={() => {
-          if (!seledtedpropvince) {
-            console.log('Vui lòng chọn tỉnh trước');
-            return;
-          }
-          setIsExpanded(!isExpanded)
-          setStep("ward")
-
-        }}
+        style={[styles.selectBox, !province && styles.disabled]}
+        disabled={!province}
+        onPress={() => setOpen(open === 'ward' ? null : 'ward')}
       >
-        <Text style={styles.selectText}>
-          {/* nếu chưa chọn thì hiện Chọn tỉnh/thành phố... còn nếu chọn thì hiện nên đã chọn */}
-          {selectedward ? selectedward.name : "Chọn phường/xã..."}
+        <Text style={[styles.selectText, !ward && styles.placeholder]}>
+          {ward || (province ? 'Chọn phường/xã...' : 'Chọn tỉnh/thành phố trước')}
         </Text>
-
         <Text>⌄</Text>
       </TouchableOpacity>
 
-
-
+      {open === 'ward' && (
+        <View style={styles.dropdown}>
+          <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {wards.length === 0 && <Text style={styles.empty}>Đang tải danh sách...</Text>}
+            {wards.map((w) => (
+              <TouchableOpacity
+                key={w.code}
+                style={styles.item}
+                onPress={() => {
+                  emit({ ward: w.name });
+                  setOpen(null);
+                }}
+              >
+                <Text style={styles.itemText}>{w.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
       <View style={styles.detailAddressContainer}>
-        <Text style={styles.detailAddressLabel}>
-          Địa chỉ chi tiết
-        </Text>
-
+        <Text style={styles.detailAddressLabel}>Địa chỉ chi tiết</Text>
         <TextInput
           style={styles.detailAddressInput}
-          value={detailAddress}
+          value={addressDetail}
           placeholder="Nhập số nhà, tên đường, khu công nghiệp..."
           placeholderTextColor="#9299A6"
           multiline
           textAlignVertical="top"
-          onChangeText={(text) => {
-            setDetailAddress(text);
-            sendAddress({
-              province: seledtedpropvince?.name || '',
-              ward: selectedward?.name || '',
-              addressDetail: text,
-            });
-          }}
-
+          onChangeText={(text) => emit({ addressDetail: text })}
         />
       </View>
-
-
-      {
-        isExpanded && (
-          <View style={styles.dropdown}>
-            <ScrollView nestedScrollEnabled={true}
-              showsVerticalScrollIndicator={true}
-              keyboardShouldPersistTaps="handled">
-              {step === "province" ? (
-                province.map((province, index) => (
-                  <TouchableOpacity
-                    style={styles.item}
-                    key={province.code} // gán mã code tỉnh cho từng nút 
-                    onPress={() => {
-                      //console.log(province.name);
-                      //console.log(province.code);
-                      setSeledtedpropvince(province) // gán province vào state
-                      //setIsExpanded(!isExpanded) // đóng danh sách lại
-                      setStep('ward');// chuyển qua xã phường đẻ hiện list của xã phường
-                      setIsExpanded(true); // vẫn mở dropdown của xã phường
-                      sendAddress({ province: province.name, ward: null })
-                      setSelectedward(null); // xã đc chọn trống
-                      setWard([]) // danh sách xã trống 
-                    }}
-                  >
-                    <Text style={styles.itemText} >
-                      {/* gán tên các tỉnh cho nút  */}
-                      {province.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))
-              ) : (
-                ward.map((ward, index) => (
-                  <TouchableOpacity
-                    style={styles.item}
-                    key={ward.code}
-                    onPress={() => {
-                      setSelectedward(ward) // gán xã được chọn vào state 
-                      setIsExpanded(false); // đóng dropdown
-                      sendAddress({ province: seledtedpropvince.name, ward: ward.name })
-                    }}
-                  >
-                    <Text>
-                      {ward.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-
-
-          </View>
-        )
-      }
-
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-
-
-  container: {
-    marginBottom: 16,
-  },
-
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 10,
-    color: '#334155',
-  },
-
+  container: { marginBottom: 4 },
   selectBox: {
-    height: 50,
-    paddingHorizontal: 14,
-    marginBottom: 10, // Khoảng cách giữa ô tỉnh và ô xã
-    borderWidth: 1,
-    borderColor: '#D9E4F2',
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    height: 50, paddingHorizontal: 14, marginBottom: 10, borderWidth: 1, borderColor: '#D9E4F2', borderRadius: 10,
+    backgroundColor: '#FFFFFF', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
   },
-
-  selectText: {
-    flex: 1,
-    fontSize: 14,
-    color: '#334155',
-  },
-
+  disabled: { opacity: 0.55 },
+  selectText: { flex: 1, fontSize: 14, color: '#334155' },
+  placeholder: { color: '#9299A6' },
   dropdown: {
-    position: 'absolute',
-    top: 124,
-    left: 0,
-    right: 0,
-    maxHeight: 240,
-
-    borderWidth: 1,
-    borderColor: '#D9E4F2',
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-
-    zIndex: 999,
-    elevation: 12,
-    overflow: 'hidden',
+    maxHeight: 240, marginTop: -4, marginBottom: 10, borderWidth: 1, borderColor: '#D9E4F2', borderRadius: 10,
+    backgroundColor: '#FFFFFF', overflow: 'hidden',
   },
-
-  item: {
-    minHeight: 46,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    justifyContent: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF2F7',
-    backgroundColor: '#FFFFFF',
-  },
-
-  itemText: {
-    fontSize: 14,
-    color: '#334155',
-  },
-
-  detailAddressContainer: {
-    marginTop: 4,
-    marginBottom: 12,
-  },
-
-  detailAddressLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 8,
-    color: '#334155',
-  },
-
+  item: { minHeight: 46, paddingHorizontal: 14, paddingVertical: 12, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: '#EEF2F7' },
+  itemText: { fontSize: 14, color: '#334155' },
+  empty: { padding: 14, color: '#747780', fontSize: 13 },
+  detailAddressContainer: { marginTop: 4, marginBottom: 12 },
+  detailAddressLabel: { fontSize: 13, fontWeight: '700', marginBottom: 8, color: '#334155' },
   detailAddressInput: {
-    minHeight: 90,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: '#D9E4F2',
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    fontSize: 14,
-    color: '#334155',
+    minHeight: 90, paddingHorizontal: 14, paddingVertical: 12, borderWidth: 1, borderColor: '#D9E4F2', borderRadius: 10,
+    backgroundColor: '#FFFFFF', fontSize: 14, color: '#334155',
   },
 });

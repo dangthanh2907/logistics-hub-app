@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage'; // dùng để lưu token 
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
@@ -13,15 +13,31 @@ import {
   View,
 } from 'react-native';
 import axiosClient from '../api/axiosClient'; // gọi axiousClient vào
-
-
+import { useAuth } from '../context/AuthContext'; // ✏️ MỚI
 
 export default function LoginScreen() {
+  const { signIn } = useAuth(); // ✏️ MỚI: signIn vừa lưu AsyncStorage vừa cập nhật state để Stack.Protected mở route
   const [phonenumber, setPhonenumber] = useState(''); // lấy phonenumber
   const [password, setPassword] = useState(''); // lấy password
   const [showPassword, setShowPassword] = useState(false); // hiện thị mk
   const router = useRouter(); // điều hướng 
   const [rememberdevice, setRememberdevice] = useState(false);
+
+  // ✏️ MỚI: "Ghi nhớ thiết bị" trước đây chỉ lưu mà không đọc lại => giờ tự điền SĐT đã lưu và tick sẵn ô ghi nhớ
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.multiGet(['rememberDevice', 'savedPhonenumber'])
+      .then((entries) => {
+        const saved = Object.fromEntries(entries);
+        if (cancelled || saved.rememberDevice !== 'true' || !saved.savedPhonenumber) return;
+        setPhonenumber((current) => current || saved.savedPhonenumber);
+        setRememberdevice(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // hàm xử lý khi bấm đăng nhập , sẽ gửi 
   const handleLogin = async () => {
@@ -39,8 +55,7 @@ export default function LoginScreen() {
       //console.log("server trả dề: ",respone);
 
 
-      await AsyncStorage.setItem("userToken", respone.data.token); // cất token vào 
-      await AsyncStorage.setItem("role", respone.data.role); // cất role vào 
+      await signIn(respone.data.token, respone.data.role); // ✏️ SỬA: thay 2 dòng setItem token/role, vì _layout không biết AsyncStorage đổi nên trước đây route (sender)/(driver) vẫn bị chặn
 
       // 2. Xử lý ghi nhớ thiết bị[cite: 2]
       if (rememberdevice) {
@@ -50,16 +65,11 @@ export default function LoginScreen() {
       } else {
         // Nếu không chọn nhớ: xóa cờ để lần sau mở app bắt đăng nhập lại
         await AsyncStorage.removeItem("rememberDevice");
-        await AsyncStorage.removeItem("savedPhonenumbe");
+        await AsyncStorage.removeItem("savedPhonenumber"); // ✏️ SỬA: typo "savedPhonenumbe" nên key không bao giờ bị xóa
       }
 
       // phân quyền
-      if (respone.data.role === "SENDER") {
-        router.replace('/(sender)')
-      }
-      else {
-        router.replace('/(driver)')
-      }
+      router.replace('/'); // ✏️ SỬA: về index.jsx, file này tự chuyển theo role (tránh lặp logic và tránh trỏ nhầm route)
     }
     catch (error) {
       const errorMsg = error.response?.data?.message || 'Tài khoản hoặc mật khẩu không chính xác!';
@@ -99,8 +109,7 @@ export default function LoginScreen() {
         </Text>
 
         <Text style={styles.description}>
-          Nền tảng quản lý vận tải, điều phối hành trình và
-          giám sát lộ trình hàng hóa thời gian thực.
+          Nền tảng quản lý vận tải, điều phối hành trình
         </Text>
 
       </View>
@@ -146,7 +155,8 @@ export default function LoginScreen() {
             Mật khẩu
           </Text>
 
-          <TouchableOpacity>
+          {/* ✏️ MỚI: trước đây nút này không làm gì */}
+          <TouchableOpacity onPress={() => router.push({ pathname: '/forgot_password', params: { phone: phonenumber.trim() } })}>
             <Text style={styles.forgot}>
               Quên mật khẩu?
             </Text>

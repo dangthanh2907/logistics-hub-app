@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "602410351363",
+    "project_id": "logisticshubapp",
+    "storage_bucket": "logisticshubapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:602410351363:android:2766be7bf3eaf9f53f4736",
+        "android_client_info": {
+          "package_name": "com.dangthanh.logisticshub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAiMxPLzdaYA4cZC8BM9xdxXMR0frJlakE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

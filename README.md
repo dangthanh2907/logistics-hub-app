@@ -48,6 +48,14 @@ To learn more about developing your project with Expo, look at the following res
 - [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
 - [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
 
+## Thông báo đơn hàng trên Android
+
+Khi người gửi đăng nhập hoặc mở lại phiên đã lưu, app xin quyền thông báo, tạo kênh `orders` và đăng ký Expo Push Token bằng `PUT /users/me/push-device` trên API đã cấu hình. Khi đăng xuất, app dùng `DELETE` trên cùng endpoint để gỡ thiết bị trước khi xóa phiên. Cả hai yêu cầu dùng JWT và body `{ "expoPushToken": "..." }`; app không gửi ID người nhận hoặc giữ khóa dịch vụ Firebase.
+
+Kiểm tra trên bản development hoặc APK thật: đăng nhập người gửi, cho phép thông báo và khóa màn hình. Trên thiết bị khác, đăng nhập tài xế và cập nhật một bước của đơn thuộc người gửi đó. Cần dùng backend đã triển khai hỗ trợ đăng ký thiết bị và gửi push; gửi thử từ trang Expo chỉ kiểm tra cấu hình thiết bị, không kiểm tra luồng đơn hàng.
+
+Khi màn hình đơn của người gửi đang mở, app tải lại dữ liệu khi nhận push trạng thái và khi quay lại từ nền. Trong lúc xem đơn, app cũng kiểm tra mỗi 15 giây để không phụ thuộc hoàn toàn vào quyền thông báo. Các lần cập nhật này không bật vòng xoay tải.
+
 ## Join the community
 
 Join our community of developers creating universal apps.

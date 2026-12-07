@@ -14,6 +14,7 @@ import {
     Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { goBackSafe } from '../utils/navigation';
 import axiosClient from '../api/axiosClient'; // Đảm bảo đường dẫn tới file axiosClient của bạn là chính xác
 
 const COLORS = {
@@ -91,6 +92,7 @@ export default function RegisterSender() {
         }
         const formData = new FormData();
         try {
+            setLoading(true); // ✏️ SỬA: trước đây không bao giờ bật loading nên nút "Đang xử lý..." không hiện và có thể bấm đăng ký nhiều lần
             const registerData = {
                 fullname: dataform.fullName,
                 phonenumber: dataform.phone,
@@ -135,7 +137,7 @@ export default function RegisterSender() {
                 {/* Header */}
                 <View style={styles.header}>
                     <Pressable
-                        onPress={() => router.back()}
+                        onPress={() => goBackSafe(router)}
                         style={styles.backButton}
                     >
                         <Text style={styles.backIcon}>‹</Text>

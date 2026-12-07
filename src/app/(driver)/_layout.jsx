@@ -1,53 +1,24 @@
-import { Tabs } from 'expo-router';
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
-import "../../global.css"; // Điều chỉnh đường dẫn tương ứng cho đúng vị trí file global.css so với _layout.tsx 
-import { NativeTabs } from 'expo-router/unstable-native-tabs'
-//SplashScreen.preventAutoHideAsync();
+// Tab của DRIVER: Trang chủ / Đơn hàng.
+// ✏️ SỬA: bỏ các import thừa (NativeTabs, Stack, SplashScreen...), import Tabs từ 'expo-router/js-tabs' (bản import từ 'expo-router' đã deprecated)
 import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router/js-tabs';
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+const tabIcon = (active, inactive) =>
+  function TabIcon({ color, focused }) {
+    return <Ionicons name={focused ? active : inactive} size={24} color={color} />;
+  };
+
+export default function DriverTabLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerShown: false, // Ẩn thanh header mặc định
-        tabBarActiveTintColor: '#00193C', // Màu khi đang bấm chọn tab
-        tabBarInactiveTintColor: '#8E8E93', // Màu xám khi chưa chọn
+        headerShown: false,
+        tabBarActiveTintColor: '#00193C',
+        tabBarInactiveTintColor: '#8E8E93',
       }}
     >
-      {/* 1. Tab Home */}
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Trang chủ',
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'home' : 'home-outline'}
-              size={24}
-              color={color}
-            />
-          ),
-        }}
-      />
-
-      {/* 2. Tab Đơn hàng */}
-      <Tabs.Screen
-        name="order_driver"
-        options={{
-          title: 'Đơn hàng',
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'cube' : 'cube-outline'}
-              size={24}
-              color={color}
-            />
-          ),
-        }}
-      />
+      <Tabs.Screen name="driver_home" options={{ title: 'Trang chủ', tabBarIcon: tabIcon('home', 'home-outline') }} />
+      <Tabs.Screen name="order_driver" options={{ title: 'Đơn hàng', tabBarIcon: tabIcon('cube', 'cube-outline') }} />
     </Tabs>
   );
-} 
+}
